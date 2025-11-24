@@ -1,0 +1,16 @@
+# Gradle
+/.gradle/
+/build/
+/build/classes/
+/gradle-*
+*.log
+
+# IDE
+/.idea/
+*.iml
+
+# Local configuration
+local.properties
+
+# Generated indexes
+/indexes/

@@ -1,0 +1,41 @@
+﻿# Desktop RAG Indexer
+
+Compose Desktop application that builds a local Retrieval-Augmented Generation (RAG) index from arbitrary text files. It chunkifies each document, calls a local Ollama embedding model, and stores the resulting vectors + metadata inside JSON files under `indexes/`.
+
+## Requirements
+- JDK 17+
+- Local Ollama service running (default `http://localhost:11434`) with an embedding-capable model pulled, e.g. `ollama pull nomic-embed-text`
+- Gradle 8+ (or use the Gradle wrapper if you add one)
+
+## Running
+```bash
+# from repository root
+gradle run   # or ./gradlew run if you add the wrapper
+```
+This launches a desktop window named "RAG Indexer".
+
+## Workflow
+1. Click **Add files** and pick any UTF-8 text sources (README, markdown, code, etc.).
+2. Tune chunk size/overlap (words) and click **Refresh models** to fetch available Ollama models, then choose one from the dropdown (or type the name manually).
+3. Provide an index name. The output will be written to `indexes/<index-name>.json`.
+4. Press **Build index**. Progress and errors appear inside the status box and in a snackbar toast when finished.
+5. To chat over existing indexes, use the **Chat with indexed data** section: reload the list, pick an index, type your question, pick a chat-capable model (e.g., `qwen`) and hit **Ask LLM**. The app packages the question with the chunked context and shows the model’s answer inline.
+
+Each chunk is embedded sequentially via Ollama's `/api/embeddings` endpoint. The UI prevents concurrent runs and keeps previously selected files until cleared.
+
+## Index format
+Saved JSON files follow the schema defined in `DocumentIndex`:
+- `name`, `model`, `chunkSize`, `chunkOverlap`, `createdAt`
+- `items`: array of chunks, each containing `sourcePath`, `chunkIndex`, raw `text`, and the floating-point `embedding` vector
+
+These files can be loaded later to perform similarity search (e.g., compute query embedding and run cosine similarity in-memory).
+
+## Built-in chat
+- Click **Reload indexes** to scan the `indexes/` folder and pick the desired JSON index from the dropdown.
+- Enter a natural-language query and set the **Chat model** field to the Ollama model you want to use (defaults to the model stored in the index, if any), then click **Ask LLM**. The app sends your question along with the stored chunks to the specified model via `/api/generate`.
+- The answer appears under the button so you can copy/paste it or iterate on the conversation by tweaking the prompt and reusing the same context.
+
+## Next steps
+- Add cached embeddings or parallel requests for large corpora
+- Integrate a lightweight ANN search structure (HNSW, IVF) once the dataset grows
+- Extend file importers (PDF parsing, HTML, etc.) and add preview of stored indexes inside the UI

@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.Button
+import androidx.compose.material.Checkbox
 import androidx.compose.material.CircularProgressIndicator
 import androidx.compose.material.DropdownMenu
 import androidx.compose.material.DropdownMenuItem
@@ -62,12 +63,13 @@ private fun App() {
         val repository = remember { IndexRepository() }
         val ollamaClient = remember { OllamaClient() }
         val chatClient = remember { OllamaChatClient() }
+        val searcher = remember { RagSearcher() }
         val scrollState = rememberScrollState()
         val selectedFiles = remember { mutableStateListOf<Path>() }
         var isServerRunning by remember { mutableStateOf(OllamaServerManager.isRunning()) }
         var chunkSize by remember { mutableStateOf("256") }
         var overlap by remember { mutableStateOf("64") }
-        var modelName by remember { mutableStateOf("nomic-embed-text") }
+        var modelName by remember { mutableStateOf("") }
         var indexName by remember { mutableStateOf(defaultIndexName()) }
         var status by remember { mutableStateOf("Waiting for input") }
         val snackbarHostState = remember { SnackbarHostState() }
@@ -80,9 +82,10 @@ private fun App() {
         var isIndexMenuOpen by remember { mutableStateOf(false) }
         var queryText by remember { mutableStateOf("") }
         var isChatModelMenuOpen by remember { mutableStateOf(false) }
-        var chatModelName by remember { mutableStateOf("qwen") }
+        var chatModelName by remember { mutableStateOf("") }
         var chatResponse by remember { mutableStateOf("") }
         var isChatting by remember { mutableStateOf(false) }
+        var useIndexContext by remember { mutableStateOf(true) }
 
         LaunchedEffect(Unit) {
             refreshModels(
@@ -91,6 +94,9 @@ private fun App() {
                     availableModels = list
                     if (modelName.isBlank() && list.isNotEmpty()) {
                         modelName = list.first().name
+                    }
+                    if (chatModelName.isBlank() && list.isNotEmpty()) {
+                        chatModelName = list.first().name
                     }
                 },
                 onStatus = { status = it }
@@ -186,8 +192,32 @@ private fun App() {
                     value = modelName,
                     onValueChange = { modelName = it },
                     modifier = Modifier.weight(1f),
-                    singleLine = true
+                    singleLine = true,
+                    enabled = availableModels.isEmpty()
                 )
+                if (availableModels.isNotEmpty()) {
+                    Box {
+                        OutlinedButton(onClick = { isModelMenuOpen = true }) {
+                            Text("Choose model")
+                        }
+                        DropdownMenu(
+                            expanded = isModelMenuOpen,
+                            onDismissRequest = { isModelMenuOpen = false }
+                        ) {
+                            availableModels.forEach { model ->
+                                DropdownMenuItem(onClick = {
+                                    modelName = model.name
+                                    isModelMenuOpen = false
+                                }) {
+                                    Column {
+                                        Text(model.name, fontWeight = FontWeight.Medium)
+                                        model.digest?.let { Text(it.take(10) + "...", style = MaterialTheme.typography.caption) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 OutlinedTextField(
                     label = { Text("Index name") },
                     value = indexName,
@@ -197,43 +227,24 @@ private fun App() {
                 )
             }
             Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = {
-                    scope.launch {
-                        refreshModels(
-                            client = ollamaClient,
-                            onResult = { availableModels = it },
-                            onStatus = { status = it }
-                        )
-                    }
-                }) {
-                    Text("Refresh models (${availableModels.size})")
-                }
-                Spacer(Modifier.width(8.dp))
-                Box {
-                    OutlinedButton(
-                        onClick = { isModelMenuOpen = true },
-                        enabled = availableModels.isNotEmpty()
-                    ) {
-                        Text("Choose model")
-                    }
-                    DropdownMenu(
-                        expanded = isModelMenuOpen,
-                        onDismissRequest = { isModelMenuOpen = false }
-                    ) {
-                        availableModels.forEach { model ->
-                            DropdownMenuItem(onClick = {
-                                modelName = model.name
-                                isModelMenuOpen = false
-                            }) {
-                                Column {
-                                    Text(model.name, fontWeight = FontWeight.Medium)
-                                    model.digest?.let { Text(it.take(10) + "...", style = MaterialTheme.typography.caption) }
-                                }
+            OutlinedButton(onClick = {
+                scope.launch {
+                    refreshModels(
+                        client = ollamaClient,
+                        onResult = { list ->
+                            availableModels = list
+                            if (modelName.isBlank() && list.isNotEmpty()) {
+                                modelName = list.first().name
                             }
-                        }
-                    }
+                            if (chatModelName.isBlank() && list.isNotEmpty()) {
+                                chatModelName = list.first().name
+                            }
+                        },
+                        onStatus = { status = it }
+                    )
                 }
+            }) {
+                Text("Refresh models (${availableModels.size})")
             }
 
             Spacer(Modifier.height(16.dp))
@@ -347,17 +358,23 @@ private fun App() {
             )
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(
+                    checked = useIndexContext,
+                    onCheckedChange = { useIndexContext = it }
+                )
+                Spacer(Modifier.width(8.dp))
+                Text("Use index context (chunks from selected index)")
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Button(
                     onClick = {
-                        val indexTarget = selectedSavedIndex ?: run {
-                            status = "Select an index before chatting"
-                            return@Button
-                        }
+                        val indexTarget = selectedSavedIndex
                         if (queryText.isBlank()) {
                             status = "Enter a prompt/question"
                             return@Button
                         }
-                        val model = chatModelName.ifBlank { indexTarget.index.model }
+                        val model = chatModelName.ifBlank { indexTarget?.index?.model.orEmpty() }
                         if (model.isBlank()) {
                             status = "Specify a chat model"
                             return@Button
@@ -366,9 +383,21 @@ private fun App() {
                             isChatting = true
                             status = "Asking $model..."
                             try {
-                                val prompt = buildChatPromptFromIndex(
+                                val matches = if (useIndexContext) {
+                                    indexTarget?.let {
+                                        status = "Retrieving relevant context..."
+                                        searcher.search(
+                                            query = queryText,
+                                            index = it.index,
+                                            topK = 5
+                                        )
+                                    } ?: emptyList()
+                                } else {
+                                    emptyList()
+                                }
+                                val prompt = buildChatPrompt(
                                     query = queryText,
-                                    index = indexTarget.index
+                                    matches = matches
                                 )
                                 val answer = chatClient.ask(model, prompt)
                                 chatResponse = answer.trim()
@@ -380,7 +409,7 @@ private fun App() {
                             }
                         }
                     },
-                    enabled = selectedSavedIndex != null && queryText.isNotBlank() && !isChatting
+                    enabled = queryText.isNotBlank() && !isChatting
                 ) {
                     Text("Ask LLM")
                 }
@@ -546,26 +575,41 @@ private fun defaultIndexName(): String {
     return ("index-" + iso).replace(":", "-")
 }
 
-private fun buildChatPromptFromIndex(
+private fun buildChatPrompt(
     query: String,
-    index: DocumentIndex,
-    maxContextChunks: Int = 5
+    matches: List<SearchMatch>
 ): String {
-    val context = index.items.take(maxContextChunks).joinToString("\n\n") { chunk ->
-        "Chunk #${chunk.chunkIndex}:\n${chunk.text}"
+    val builder = StringBuilder()
+    if (matches.isEmpty()) {
+        builder.appendLine(
+            "You are a helpful assistant. No external context is provided, so use your own knowledge."
+        )
+    } else {
+        builder.appendLine(
+            "You are a helpful assistant. Answer strictly based on the provided context; " +
+                "if the answer is not present, reply that it is unknown."
+        )
     }
-    return """
-        You are a helpful assistant that answers questions based only on the provided context.
-        If the answer is not present, say you don't know.
-        
-        Context:
-        $context
-        
-        Question:
-        $query
-        
-        Answer in the same language as the question.
-    """.trimIndent()
+    builder.appendLine()
+
+    if (matches.isNotEmpty()) {
+        builder.appendLine("Context sections:")
+        matches.forEachIndexed { index, match ->
+            val score = "%.3f".format(match.similarity)
+            builder.appendLine("Section ${index + 1} (chunk ${match.chunk.chunkIndex}, score $score):")
+            builder.appendLine(match.chunk.text.trim())
+            builder.appendLine("---")
+        }
+    } else {
+        builder.appendLine("No external context provided. Rely only on general knowledge.")
+    }
+
+    builder.appendLine()
+    builder.appendLine("Question:")
+    builder.appendLine(query)
+    builder.appendLine()
+    builder.appendLine("Provide a concise answer in the same language as the question.")
+    return builder.toString().trim()
 }
 
 private suspend fun refreshModels(

@@ -19,7 +19,7 @@ This launches a desktop window named "RAG Indexer".
 2. Tune chunk size/overlap (words) and click **Refresh models** to fetch available Ollama models, then choose one from the dropdown (or type the name manually).
 3. Provide an index name. The output will be written to `indexes/<index-name>.json`.
 4. Press **Build index**. Progress and errors appear inside the status box and in a snackbar toast when finished.
-5. To chat over existing indexes, use the **Chat with indexed data** section: reload the list, pick an index, type your question, pick a chat-capable model (e.g., `qwen`) and hit **Ask LLM**. The app packages the question with the chunked context and shows the model’s answer inline.
+5. To chat, open **Chat with indexed data**: reload the list, pick an index (optional), type your question, choose whether to include the index context, pick a chat-capable model (e.g., `qwen`) and hit **Ask LLM**. The answer appears inline.
 
 Each chunk is embedded sequentially via Ollama's `/api/embeddings` endpoint. The UI prevents concurrent runs and keeps previously selected files until cleared.
 
@@ -31,9 +31,9 @@ Saved JSON files follow the schema defined in `DocumentIndex`:
 These files can be loaded later to perform similarity search (e.g., compute query embedding and run cosine similarity in-memory).
 
 ## Built-in chat
-- Click **Reload indexes** to scan the `indexes/` folder and pick the desired JSON index from the dropdown.
-- Enter a natural-language query and set the **Chat model** field to the Ollama model you want to use (defaults to the model stored in the index, if any), then click **Ask LLM**. The app sends your question along with the stored chunks to the specified model via `/api/generate`.
-- The answer appears under the button so you can copy/paste it or iterate on the conversation by tweaking the prompt and reusing the same context.
+- Click **Reload indexes** to scan the `indexes/` folder and pick the desired JSON index (or leave unselected if you want to ask without context).
+- Enter a natural-language query, decide whether to keep the “Use index context” checkbox enabled, and set the **Chat model** field to the Ollama model you want to use (defaults to the model stored in the index, if any). Then click **Ask LLM**. The app sends your question—with or without chunked context—to `/api/generate`.
+- The answer appears under the button so you can copy/paste it or iterate on the conversation by tweaking the prompt and context toggle.
 
 ## Next steps
 - Add cached embeddings or parallel requests for large corpora

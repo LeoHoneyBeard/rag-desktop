@@ -18,7 +18,16 @@ data class DocumentChunk(
     val sourcePath: String,
     val chunkIndex: Int,
     val text: String,
-    val embedding: List<Double>
+    val embedding: List<Double>,
+    val metadata: ChunkMetadata? = null
+)
+
+@Serializable
+data class ChunkMetadata(
+    val heading: String? = null,
+    val paragraphStart: Int? = null,
+    val paragraphEnd: Int? = null,
+    val tokenCount: Int = 0
 )
 
 @Serializable

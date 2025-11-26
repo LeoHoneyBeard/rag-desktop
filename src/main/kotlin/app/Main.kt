@@ -1,4 +1,4 @@
-﻿package app
+package app
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -64,12 +65,13 @@ private fun App() {
         val ollamaClient = remember { OllamaClient() }
         val chatClient = remember { OllamaChatClient() }
         val searcher = remember { RagSearcher() }
+        val reRanker = remember { RagReRanker() }
         val scrollState = rememberScrollState()
         val selectedFiles = remember { mutableStateListOf<Path>() }
         var isServerRunning by remember { mutableStateOf(OllamaServerManager.isRunning()) }
         var chunkSize by remember { mutableStateOf("256") }
         var overlap by remember { mutableStateOf("64") }
-        var modelName by remember { mutableStateOf("") }
+        var modelName by remember { mutableStateOf("nomic-embed-text") }
         var indexName by remember { mutableStateOf(defaultIndexName()) }
         var status by remember { mutableStateOf("Waiting for input") }
         val snackbarHostState = remember { SnackbarHostState() }
@@ -82,10 +84,12 @@ private fun App() {
         var isIndexMenuOpen by remember { mutableStateOf(false) }
         var queryText by remember { mutableStateOf("") }
         var isChatModelMenuOpen by remember { mutableStateOf(false) }
-        var chatModelName by remember { mutableStateOf("") }
+        var chatModelName by remember { mutableStateOf("qwen") }
         var chatResponse by remember { mutableStateOf("") }
+        var lastMatches by remember { mutableStateOf<List<SearchMatch>>(emptyList()) }
         var isChatting by remember { mutableStateOf(false) }
         var useIndexContext by remember { mutableStateOf(true) }
+        var useMostRelevant by remember { mutableStateOf(true) }
 
         LaunchedEffect(Unit) {
             refreshModels(
@@ -117,6 +121,10 @@ private fun App() {
             verticalArrangement = Arrangement.Top
         ) {
             Text("Local RAG indexer", style = MaterialTheme.typography.h5, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(8.dp))
+            if (lastMatches.isNotEmpty()) {
+                SelectedChunksBox(matches = lastMatches)
+            }
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Button(onClick = {
@@ -185,7 +193,6 @@ private fun App() {
                     singleLine = true
                 )
             }
-            Spacer(Modifier.height(8.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     label = { Text("Ollama model") },
@@ -365,6 +372,14 @@ private fun App() {
                 Spacer(Modifier.width(8.dp))
                 Text("Use index context (chunks from selected index)")
             }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(
+                    checked = useMostRelevant,
+                    onCheckedChange = { useMostRelevant = it }
+                )
+                Spacer(Modifier.width(8.dp))
+                Text("Most relevant (sort chunks by similarity)")
+            }
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Button(
@@ -385,16 +400,26 @@ private fun App() {
                             try {
                                 val matches = if (useIndexContext) {
                                     indexTarget?.let {
-                                        status = "Retrieving relevant context..."
-                                        searcher.search(
+                                        status = if (useMostRelevant) {
+                                            "Retrieving most relevant context..."
+                                        } else {
+                                            "Collecting first chunks from index..."
+                                        }
+                                        var initial = searcher.search(
                                             query = queryText,
                                             index = it.index,
-                                            topK = 5
+                                            topK = 6,
+                                            sortBySimilarity = useMostRelevant
                                         )
+                                        if (useMostRelevant) {
+                                            initial = reRanker.rerank(queryText, initial)
+                                        }
+                                        initial
                                     } ?: emptyList()
                                 } else {
                                     emptyList()
                                 }
+                                lastMatches = if (useIndexContext) matches else emptyList()
                                 val prompt = buildChatPrompt(
                                     query = queryText,
                                     matches = matches
@@ -556,6 +581,45 @@ private fun ChatAnswerBox(answer: String) {
     }
 }
 
+@Composable
+private fun SelectedChunksBox(matches: List<SearchMatch>) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = 240.dp)
+            .background(Color(0xFFF1F8E9))
+            .padding(12.dp)
+    ) {
+        Text("Selected chunks (${matches.size})", fontWeight = FontWeight.Medium)
+        Spacer(Modifier.height(8.dp))
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            items(matches) { match ->
+                Column(modifier = Modifier.padding(bottom = 10.dp)) {
+                    val score = "%.3f".format(match.similarity)
+                    val heading = match.chunk.metadata?.heading
+                    val paragraphInfo = match.chunk.metadata?.let { meta ->
+                        if (meta.paragraphStart != null && meta.paragraphEnd != null) {
+                            "Paragraphs ${meta.paragraphStart}-${meta.paragraphEnd}"
+                        } else null
+                    }
+                    Text(
+                        buildString {
+                            append("Chunk ${match.chunk.chunkIndex} � Score $score")
+                            if (!heading.isNullOrBlank()) append(" � ").append(heading)
+                            if (!paragraphInfo.isNullOrBlank()) append(" � ").append(paragraphInfo)
+                        },
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(match.chunk.text.trim())
+                }
+            }
+        }
+    }
+}
+
 private fun pickFiles(): List<Path> {
     val dialog = FileDialog(null as Frame?, "Select files", FileDialog.LOAD).apply {
         isMultipleMode = true
@@ -641,3 +705,4 @@ private fun refreshSavedIndexes(
         emptyList()
     }
 }
+

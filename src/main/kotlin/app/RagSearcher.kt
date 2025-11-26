@@ -13,7 +13,8 @@ class RagSearcher(
     suspend fun search(
         query: String,
         index: DocumentIndex,
-        topK: Int = 5
+        topK: Int = 5,
+        sortBySimilarity: Boolean = true
     ): List<SearchMatch> {
         val model = embeddingModelFactory(index.model)
         val queryEmbedding = model.embed(query)
@@ -23,7 +24,11 @@ class RagSearcher(
                 similarity = cosineSimilarity(queryEmbedding, chunk.embedding)
             )
         }
-        return scored.sortedByDescending { it.similarity }.take(topK)
+        return if (sortBySimilarity) {
+            scored.sortedByDescending { it.similarity }.take(topK)
+        } else {
+            scored.take(topK)
+        }
     }
 
     private fun cosineSimilarity(a: List<Double>, b: List<Double>): Double {

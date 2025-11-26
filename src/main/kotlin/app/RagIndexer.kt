@@ -2,6 +2,9 @@
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.apache.pdfbox.pdmodel.PDDocument
+import org.apache.pdfbox.text.PDFTextStripper
+import java.io.InputStream
 import java.nio.charset.Charset
 import java.nio.file.Files
 import java.nio.file.Path
@@ -25,15 +28,21 @@ class RagIndexer(
         files.forEachIndexed { fileIdx, path ->
             onProgress("Reading ${path.fileName} (${fileIdx + 1}/${files.size})")
             val text = readFile(path)
-            val parts = Chunker.chunkText(text, chunkSize, overlap)
-            parts.forEachIndexed { chunkIndex, chunkText ->
-                onProgress("Embedding ${path.fileName} chunk ${chunkIndex + 1}/${parts.size}")
-                val embedding = embeddingModel.embed(chunkText)
+            val slices = Chunker.chunkTextDetailed(text, chunkSize, overlap)
+            slices.forEachIndexed { chunkIndex, slice ->
+                onProgress("Embedding ${path.fileName} chunk ${chunkIndex + 1}/${slices.size}")
+                val embedding = embeddingModel.embed(slice.text)
                 chunks += DocumentChunk(
                     sourcePath = path.toAbsolutePath().toString(),
                     chunkIndex = chunkIndex,
-                    text = chunkText,
-                    embedding = embedding
+                    text = slice.text,
+                    embedding = embedding,
+                    metadata = ChunkMetadata(
+                        heading = slice.heading,
+                        paragraphStart = slice.paragraphRange?.first,
+                        paragraphEnd = slice.paragraphRange?.last,
+                        tokenCount = slice.tokenCount
+                    )
                 )
             }
         }
@@ -51,6 +60,19 @@ class RagIndexer(
     }
 
     private suspend fun readFile(path: Path): String = withContext(Dispatchers.IO) {
-        Files.readString(path, charset)
+        if (path.toString().lowercase().endsWith(".pdf")) {
+            readPdf(path)
+        } else {
+            Files.readString(path, charset)
+        }
+    }
+
+    private fun readPdf(path: Path): String {
+        Files.newInputStream(path).use { input: InputStream ->
+            PDDocument.load(input).use { document ->
+                val stripper = PDFTextStripper()
+                return stripper.getText(document)
+            }
+        }
     }
 }

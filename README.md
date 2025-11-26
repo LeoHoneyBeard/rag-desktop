@@ -23,6 +23,11 @@ This launches a desktop window named "RAG Indexer".
 
 Each chunk is embedded sequentially via Ollama's `/api/embeddings` endpoint. The UI prevents concurrent runs and keeps previously selected files until cleared.
 
+### Why the chunks are useful
+- Text is split adaptively by paragraphs/headings so metadata (heading, paragraph range, token count) is preserved.
+- Selected chunks are displayed under the chat controls so you always see what context was forwarded to the LLM.
+- When **Most relevant** is enabled, retrieved chunks pass through an extra re-ranking pass (token overlap + heading match) before the prompt is compiled.
+
 ## Index format
 Saved JSON files follow the schema defined in `DocumentIndex`:
 - `name`, `model`, `chunkSize`, `chunkOverlap`, `createdAt`

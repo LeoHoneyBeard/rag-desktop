@@ -90,6 +90,7 @@ private fun App() {
         var isChatting by remember { mutableStateOf(false) }
         var useIndexContext by remember { mutableStateOf(true) }
         var useMostRelevant by remember { mutableStateOf(true) }
+        var temperature by remember { mutableStateOf("0.3") }
 
         LaunchedEffect(Unit) {
             refreshModels(
@@ -381,6 +382,14 @@ private fun App() {
                 Text("Most relevant (sort chunks by similarity)")
             }
             Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                label = { Text("Temperature") },
+                value = temperature,
+                onValueChange = { temperature = it },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true
+            )
+            Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Button(
                     onClick = {
@@ -398,6 +407,7 @@ private fun App() {
                             isChatting = true
                             status = "Asking $model..."
                             try {
+                                val tempValue = temperature.toDoubleOrNull() ?: 0.3
                                 val matches = if (useIndexContext) {
                                     indexTarget?.let {
                                         status = if (useMostRelevant) {
@@ -424,7 +434,7 @@ private fun App() {
                                     query = queryText,
                                     matches = matches
                                 )
-                                val answer = chatClient.ask(model, prompt)
+                                val answer = chatClient.ask(model, prompt.user, prompt.system, temperature = tempValue)
                                 chatResponse = answer.trim()
                                 status = "LLM responded with ${answer.length} characters"
                             } catch (ex: Exception) {
@@ -642,39 +652,50 @@ private fun defaultIndexName(): String {
 private fun buildChatPrompt(
     query: String,
     matches: List<SearchMatch>
-): String {
+): ChatPrompt {
     val builder = StringBuilder()
-    if (matches.isEmpty()) {
-        builder.appendLine(
-            "You are a helpful assistant. No external context is provided, so use your own knowledge."
-        )
-    } else {
-        builder.appendLine(
-            "You are a helpful assistant. Answer strictly based on the provided context; " +
-                "if the answer is not present, reply that it is unknown."
-        )
-    }
-    builder.appendLine()
 
     if (matches.isNotEmpty()) {
-        builder.appendLine("Context sections:")
+        builder.appendLine("Контекстные секции:")
         matches.forEachIndexed { index, match ->
             val score = "%.3f".format(match.similarity)
-            builder.appendLine("Section ${index + 1} (chunk ${match.chunk.chunkIndex}, score $score):")
+            val link = buildSourceLink(match.chunk)
+            builder.appendLine("Секция ${index + 1} (chunk ${match.chunk.chunkIndex}, source path = ${match.chunk.sourcePath}, score $score). Ссылка - $link:")
             builder.appendLine(match.chunk.text.trim())
             builder.appendLine("---")
         }
     } else {
-        builder.appendLine("No external context provided. Rely only on general knowledge.")
+        builder.appendLine("Внешний контекст отсутствует. Опирайся только на свои знания.")
     }
 
     builder.appendLine()
-    builder.appendLine("Question:")
+    builder.appendLine("Вопрос:")
     builder.appendLine(query)
     builder.appendLine()
-    builder.appendLine("Provide a concise answer in the same language as the question.")
-    return builder.toString().trim()
+    builder.appendLine("В конце ответа ОБЯЗАТЕЛЬНО!!! выведи все использованные в ответе чанки в в виде ссылки из секции(строка, которая начинается 'Ссылка - [source ...'.")
+
+    val system = if (matches.isEmpty()) {
+        "Ты — полезный помощник. Контекст не предоставлен, отвечай, опираясь только на собственные знания."
+    } else {
+        "Отвечай строго на основе указанного контекста; " +
+            "если ответа в контексте нет, честно напиши, что информация неизвестна. " +
+            "В конце ответа ОБЯЗАТЕЛЬНО!!! выведи все использованные в ответе чанки в виде ссылки из секции(строка, которая начинается 'Ссылка - [source ...'."
+    }
+
+    return ChatPrompt(system = system, user = builder.toString().trim())
 }
+
+private fun buildSourceLink(chunk: DocumentChunk): String {
+    val normalizedPath = chunk.sourcePath
+        .replace("\\", "/")
+        .replace(" ", "%20")
+    return "[source ${chunk.chunkIndex}](file://$normalizedPath#chunk-${chunk.chunkIndex})"
+}
+
+data class ChatPrompt(
+    val system: String?,
+    val user: String
+)
 
 private suspend fun refreshModels(
     client: OllamaClient,

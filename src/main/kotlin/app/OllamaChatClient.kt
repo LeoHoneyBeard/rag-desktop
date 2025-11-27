@@ -16,10 +16,15 @@ class OllamaChatClient(
 ) {
     private val httpClient = HttpClient.newHttpClient()
 
-    suspend fun ask(model: String, prompt: String): String = withContext(Dispatchers.IO) {
+    suspend fun ask(
+        model: String,
+        prompt: String,
+        system: String? = null,
+        temperature: Double = 0.3
+    ): String = withContext(Dispatchers.IO) {
         val body = json.encodeToString(
             GenerateRequest.serializer(),
-            GenerateRequest(model = model, prompt = prompt, stream = false)
+            GenerateRequest(model = model, prompt = prompt, system = system, temperature = temperature, stream = false)
         )
         val request = HttpRequest.newBuilder()
             .uri(URI.create("$baseUrl/api/generate"))
@@ -70,6 +75,8 @@ class OllamaChatClient(
 private data class GenerateRequest(
     val model: String,
     val prompt: String,
+    val system: String? = null,
+    val temperature: Double = 0.3,
     val stream: Boolean = false
 )
 

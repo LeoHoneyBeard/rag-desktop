@@ -15,6 +15,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.8.1")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3")
     implementation("org.apache.pdfbox:pdfbox:2.0.31")
+    implementation("com.knuddels:jtokkit:0.5.1")
 }
 
 compose.desktop {

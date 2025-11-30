@@ -1,46 +1,106 @@
-﻿# Desktop RAG Indexer
+# Desktop RAG Indexer
 
-Compose Desktop application that builds a local Retrieval-Augmented Generation (RAG) index from arbitrary text files. It chunkifies each document, calls a local Ollama embedding model, and stores the resulting vectors + metadata inside JSON files under `indexes/`.
+Desktop RAG Indexer — это Compose Desktop‑приложение, которое полностью локально собирает Retrieval-Augmented Generation (RAG) индексы из произвольных UTF-8 документов или PDF и позволяет общаться с моделями Ollama, используя эти индексы как контекст. Каждый документ разбивается на куски, встраивается через Ollama и сохраняется вместе с метаданными в JSON‑файлы внутри `indexes/`.
 
-## Requirements
-- JDK 17+
-- Local Ollama service running (default `http://localhost:11434`) with an embedding-capable model pulled, e.g. `ollama pull nomic-embed-text`
-- Gradle 8+ (or use the Gradle wrapper if you add one)
+## Ключевые возможности
+- Адаптивный чанкнер сохраняет заголовки, диапазоны абзацев, количество токенов и тегов, чтобы позже можно было фильтровать результаты.
+- PDF обрабатываются через PDFBox, а вспомогательный `TextCleaner` устраняет переносы дефисом, дублирующиеся пробелы и управляющие символы.
+- Все сетевые вызовы локальные: и эмбеддинги, и чат направляются на ваш Ollama (`http://localhost:11434`).
+- Встроенные контролы запускают `ollama serve`, обновляют список моделей, показывают прогресс и отображают, какие куски попали в ответ.
+- Чат с контекстом поддерживает настройку температуры, порога похожести и переключатель «Most relevant», который включает `RagReRanker`.
 
-## Running
-```bash
-# from repository root
-gradle run   # or ./gradlew run if you add the wrapper
-```
-This launches a desktop window named "RAG Indexer".
+## Требования
+- JDK 17 или новее.
+- Запущенный Ollama, доступный по `http://localhost:11434`.
+  - Загрузите хотя бы одну модель для эмбеддингов (`ollama pull mxbai-embed-large` или `ollama pull nomic-embed-text`).
+  - Для вкладки чата понадобится диалоговая модель (`ollama pull qwen`, `ollama pull llama3` и т.д.).
+- Gradle 8+. Если он не установлен глобально, используйте обёртку (`./gradlew` или `gradlew.bat`).
 
-## Workflow
-1. Click **Add files** and pick any UTF-8 text sources (README, markdown, code, etc.) or PDFs (text is extracted via PDFBox).
-2. Tune chunk size/overlap (words) and click **Refresh models** to fetch available Ollama models, then choose one from the dropdown (or type the name manually).
-3. Provide an index name. The output will be written to `indexes/<index-name>.json`.
-4. Press **Build index**. Progress and errors appear inside the status box and in a snackbar toast when finished.
-5. To chat, open **Chat with indexed data**: reload the list, pick an index (optional), type your question, choose whether to include the index context, toggle **Most relevant** if needed, pick a chat-capable model (e.g., `qwen`) and hit **Ask LLM**. The answer, context chunks, and Markdown citations back to the original files appear inline.
+## Быстрый старт
+1. Клонируйте репозиторий и убедитесь, что требования выше выполнены.
+2. Запустите `ollama serve` вручную (или нажмите **Start Ollama server** в приложении). Проверьте `ollama list`.
+3. Запустите UI:
+   ```bash
+   # из корня репозитория
+   ./gradlew run   # или gradlew.bat run под Windows
+   ```
+4. При первом запуске Gradle скачает артефакты Compose Desktop; последующие старты происходят мгновенно.
 
-Each chunk is embedded sequentially via Ollama's `/api/embeddings` endpoint. The UI prevents concurrent runs and keeps previously selected files until cleared.
+### Полезные задачи Gradle
+- `./gradlew run` — запуск UI во время разработки.
+- `./gradlew jar` — сборка запускаемого fat JAR в `build/libs`.
 
-### Why the chunks are useful
-- Text is split adaptively by paragraphs/headings so metadata (heading, paragraph range, token count) is preserved.
-- Selected chunks are displayed under the chat controls so you always see what context was forwarded to the LLM.
-- When **Most relevant** is enabled, retrieved chunks pass through an extra re-ranking pass (token overlap + heading match) before the prompt is compiled.
+## Работа с приложением
+### Вкладка построения индекса
+1. (Опционально) нажмите **Start Ollama server**, чтобы приложение само запустило `ollama serve`. Индикатор покажет состояние процесса.
+2. Нажмите **Add files** и выберите markdown, текстовые, кодовые файлы или PDF. Выбор сохраняется, пока не нажмёте **Clear selection**.
+3. Настройте **Chunk size** и **Overlap** (приблизительные токены по `jtokkit`). Значения по умолчанию — 256/64.
+4. Нажмите **Refresh models**, дождитесь списка локальных моделей Ollama и выберите модель для эмбеддингов (можно ввести имя вручную).
+5. Задайте **Index name** — JSON сохранится как `indexes/<sanitized-name>.json`.
+6. Нажмите **Build index**. Прогресс отображается в статусной строке, а Snackbar покажет конечный путь. Пока идёт индексация, параллельный запуск блокируется.
 
-## Index format
-Saved JSON files follow the schema defined in `DocumentIndex`:
+Что происходит под капотом:
+- `TextCleaner` нормализует переводы строк, убирает управляющие символы и сшивает слова, разделённые дефисом в конце строки.
+- `Chunker` группирует текст в «срезы» по абзацам, хранит иерархии заголовков, диапазоны, теги и соблюдает минимальное число токенов.
+- `RagIndexer` вызывает `OllamaEmbeddingModel` для каждого куска, нормализует вектор, кодирует его в big-endian float, а затем сериализует `DocumentIndex` через `IndexRepository`.
+
+### Вкладка чата
+1. Нажмите **Reload indexes**, чтобы перечитать JSON‑индексы из `indexes/`, и выберите нужный (можно оставить пустым для вопросов без контекста).
+2. Переключатель **Use index context** определяет, будут ли запросы сопровождаться найденными чанками. Здесь же можно задать **Similarity threshold** (0–1).
+3. Включите **Most relevant**, чтобы применить смешанное ранжирование (`RagReRanker` учитывает векторное сходство, пересечение токенов и совпадение заголовков).
+4. Укажите **Chat model** (по умолчанию берётся из выбранного индекса), задайте **Temperature** и введите вопрос.
+5. Нажмите **Ask LLM**. Приложение найдёт до трёх наиболее похожих чанков, при необходимости перераспределит их и вызовет `/api/chat`, добавив предыдущую историю.
+6. Ответ и использованные чанки отображаются прямо на экране — их можно скопировать или продолжить диалог, используя сохранённый контекст.
+
+## Формат индекса
+JSON соответствует `DocumentIndex` (`src/main/kotlin/app/IndexRepository.kt`):
 - `name`, `model`, `chunkSize`, `chunkOverlap`, `createdAt`
-- `items`: array of chunks, each containing `sourcePath`, `chunkIndex`, raw `text`, and the floating-point `embedding` vector
+- `items`: массив `DocumentChunk` с полями `sourcePath`, `chunkIndex`, очищенным `text`, эмбеддингом (`embeddingEncoded` или `legacyEmbedding`) и `ChunkMetadata` (заголовок, диапазон абзацев, число токенов, теги, тип содержимого)
 
-These files can be loaded later to perform similarity search (e.g., compute query embedding and run cosine similarity in-memory).
+Пример (усечённый):
+```json
+{
+  "name": "docs",
+  "model": "mxbai-embed-large",
+  "chunkSize": 256,
+  "chunkOverlap": 64,
+  "items": [
+    {
+      "sourcePath": "/abs/path/README.md",
+      "chunkIndex": 0,
+      "text": "Первый чанк...",
+      "embeddingSize": 1024,
+      "embeddingEncoded": "AAABP0...",
+      "metadata": {
+        "heading": "Введение",
+        "paragraphStart": 0,
+        "paragraphEnd": 3,
+        "tokenCount": 212,
+        "contentType": "paragraph",
+        "tags": ["Введение"]
+      }
+    }
+  ]
+}
+```
 
-## Built-in chat
-- Click **Reload indexes** to scan the `indexes/` folder and pick the desired JSON index (or leave unselected if you want to ask without context).
-- Enter a natural-language query, decide whether to keep the "Use index context" checkbox enabled, toggle **Most relevant** if you want similarity-based ranking + re-ranking, and set the **Chat model** field to the Ollama model you want to use (defaults to the model stored in the index, if any). Then click **Ask LLM**. The app sends your question-with or without chunked context-to `/api/generate` and shows which chunks were used, along with the Markdown links the LLM is instructed to cite.
-- The answer appears under the button so you can copy/paste it or iterate on the conversation by tweaking the prompt and context toggle.
+Любой индекс можно загрузить снова: каждый чанк содержит нормализованный вектор.
 
-## Next steps
-- Add cached embeddings or parallel requests for large corpora
-- Integrate a lightweight ANN search structure (HNSW, IVF) once the dataset grows
-- Extend file importers (PDF parsing, HTML, etc.) and add preview of stored indexes inside the UI
+## Структура проекта
+```
+├── build.gradle.kts          # Сборка Kotlin/JVM + Compose Desktop
+├── src/main/kotlin/app       # UI, Chunker, RagIndexer, RagSearcher, ReRanker, клиенты Ollama
+├── indexes/                  # Сгенерированные JSON‑индексы (можно удалять и пересобирать)
+├── build/                    # Артефакты Gradle
+└── gradlew / gradlew.bat     # Скрипты-обёртки
+```
+
+Нужно использовать удалённый Ollama или другой порт? Измените `baseUrl` по умолчанию в `OllamaEmbeddingModel`, `OllamaClient` и `OllamaChatClient`.
+
+## Устранение неполадок
+- **Нет соединения с Ollama** — убедитесь, что `ollama serve` запущен и доступен по `http://localhost:11434`. Статусная строка покажет код ошибки.
+- **Пустой список моделей** — кнопка **Refresh models** вызывает `/api/tags`. Выполните `ollama list`, чтобы проверить локальное наличие модели.
+- **Модель для чата не выбрана** — укажите индекс или впишите имя вручную. По умолчанию используется модель, сохранённая в выбранном индексе.
+- **Не видны индексы** — папка создаётся по мере необходимости. Удалите старые JSON, если требуется чистый лист.
+- **Большие PDF обрабатываются медленно** — пока чанкование и эмбеддинги выполняются последовательно. Снижайте размер чанка или разделите PDF до появления параллельной обработки.
+

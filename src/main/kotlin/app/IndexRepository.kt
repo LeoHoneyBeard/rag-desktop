@@ -1,33 +1,74 @@
 package app
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.time.Instant
 import java.time.format.DateTimeFormatter
+import java.util.Base64
 import java.util.UUID
 import java.util.stream.Collectors
+import kotlin.math.sqrt
 
 @Serializable
 data class DocumentChunk(
     val id: String = UUID.randomUUID().toString(),
     val sourcePath: String,
+    val sourceUri: String? = null,
     val chunkIndex: Int,
     val text: String,
-    val embedding: List<Double>,
-    val metadata: ChunkMetadata? = null
-)
+    val embeddingEncoded: String = "",
+    val embeddingSize: Int = 0,
+    val metadata: ChunkMetadata? = null,
+    val legacyEmbedding: List<Double>? = null
+) {
+    @Transient
+    private var cachedVector: FloatArray? = null
+
+    fun embeddingVector(): FloatArray {
+        cachedVector?.let { return it }
+        val vector = when {
+            embeddingEncoded.isNotBlank() && embeddingSize > 0 -> {
+                val bytes = Base64.getDecoder().decode(embeddingEncoded)
+                val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+                FloatArray(embeddingSize) { buffer.float }
+            }
+            legacyEmbedding != null -> {
+                val floats = FloatArray(legacyEmbedding.size)
+                legacyEmbedding.forEachIndexed { index, value ->
+                    floats[index] = value.toFloat()
+                }
+                val norm = sqrt(floats.fold(0.0) { acc, v -> acc + v * v }.toDouble()).toFloat()
+                if (norm > 0f) {
+                    for (i in floats.indices) {
+                        floats[i] /= norm
+                    }
+                }
+                floats
+            }
+            else -> FloatArray(0)
+        }
+        cachedVector = vector
+        return vector
+    }
+}
 
 @Serializable
 data class ChunkMetadata(
     val heading: String? = null,
+    val headingHierarchy: List<String> = emptyList(),
     val paragraphStart: Int? = null,
     val paragraphEnd: Int? = null,
-    val tokenCount: Int = 0
+    val tokenCount: Int = 0,
+    val contentType: String = "paragraph",
+    val tags: List<String> = emptyList()
 )
 
 @Serializable

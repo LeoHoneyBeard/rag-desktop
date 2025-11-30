@@ -18,16 +18,30 @@ class OllamaChatClient(
 
     suspend fun ask(
         model: String,
-        prompt: String,
+        messages: List<ChatPromptMessage>,
         system: String? = null,
         temperature: Double = 0.3
     ): String = withContext(Dispatchers.IO) {
+        val payloadMessages = buildList {
+            if (!system.isNullOrBlank()) {
+                add(ChatMessagePayload(role = "system", content = system))
+            }
+            messages.forEach { promptMessage ->
+                add(ChatMessagePayload(role = promptMessage.role, content = promptMessage.content))
+            }
+        }
+
         val body = json.encodeToString(
-            GenerateRequest.serializer(),
-            GenerateRequest(model = model, prompt = prompt, system = system, temperature = temperature, stream = false)
+            ChatRequest.serializer(),
+            ChatRequest(
+                model = model,
+                messages = payloadMessages,
+                stream = false,
+                options = ChatOptions(temperature = temperature)
+            )
         )
         val request = HttpRequest.newBuilder()
-            .uri(URI.create("$baseUrl/api/generate"))
+            .uri(URI.create("$baseUrl/api/chat"))
             .header("Content-Type", "application/json")
             .POST(HttpRequest.BodyPublishers.ofString(body))
             .build()
@@ -42,7 +56,7 @@ class OllamaChatClient(
         }
 
         if (response.statusCode() !in 200..299) {
-            throw OllamaUnavailableException("Ollama /api/generate returned ${response.statusCode()}: ${response.body()}")
+            throw OllamaUnavailableException("Ollama /api/chat returned ${response.statusCode()}: ${response.body()}")
         }
 
         val payloads = response.body()
@@ -51,7 +65,7 @@ class OllamaChatClient(
                 val trimmed = line.trim()
                 if (trimmed.isEmpty()) return@mapNotNull null
                 try {
-                    json.decodeFromString(GenerateResponse.serializer(), trimmed)
+                    json.decodeFromString(ChatResponse.serializer(), trimmed)
                 } catch (_: Exception) {
                     null
                 }
@@ -60,7 +74,7 @@ class OllamaChatClient(
 
         val combined = buildString {
             payloads.forEach { chunk ->
-                chunk.response?.let { append(it) }
+                chunk.message?.content?.let { append(it) }
             }
         }.trim()
 
@@ -72,16 +86,26 @@ class OllamaChatClient(
 }
 
 @Serializable
-private data class GenerateRequest(
+private data class ChatRequest(
     val model: String,
-    val prompt: String,
-    val system: String? = null,
-    val temperature: Double = 0.3,
-    val stream: Boolean = false
+    val messages: List<ChatMessagePayload>,
+    val stream: Boolean = false,
+    val options: ChatOptions? = null
 )
 
 @Serializable
-private data class GenerateResponse(
-    val response: String? = null,
+private data class ChatMessagePayload(
+    val role: String,
+    val content: String
+)
+
+@Serializable
+private data class ChatOptions(
+    val temperature: Double? = null
+)
+
+@Serializable
+private data class ChatResponse(
+    val message: ChatMessagePayload? = null,
     val done: Boolean = false
 )
